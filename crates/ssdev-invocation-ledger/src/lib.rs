@@ -406,7 +406,11 @@ fn append_record(inner: &mut LedgerInner, record: &LedgerRecord) -> Result<(), L
     }
     inner
         .journal
-        .write_all(&bytes)
+        // Windows needs a writable handle for truncation and flush. Seek
+        // under the same ledger lock before writing instead of using an
+        // append-only handle there.
+        .seek(SeekFrom::End(0))
+        .and_then(|_| inner.journal.write_all(&bytes))
         .and_then(|_| inner.journal.flush())
         .and_then(|_| inner.journal.sync_data())
         .map_err(|source| LedgerError::Io {
@@ -503,8 +507,10 @@ fn open_empty_journal(path: &Path) -> Result<File, LedgerError> {
     }
     let file = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
-        .append(true)
+        .write(cfg!(windows))
+        .append(cfg!(not(windows)))
         .open(path)
         .map_err(|source| LedgerError::Io {
             path: path.to_path_buf(),
@@ -834,6 +840,34 @@ mod tests {
         assert!(matches!(
             ledger.begin(&second, now),
             Err(LedgerError::OperationConflict)
+        ));
+    }
+
+    #[test]
+    fn journal_appends_after_the_cursor_moves_and_recovers_on_reopen() {
+        let root = tempdir().unwrap();
+        let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let identity =
+            OperationIdentity::for_request(OPERATION_ID, "https://business.example", &request(1))
+                .unwrap();
+        let ledger = InvocationLedger::open(root.path(), now).unwrap();
+        ledger.begin(&identity, now).unwrap();
+        ledger
+            .inner
+            .lock()
+            .unwrap()
+            .journal
+            .seek(SeekFrom::Start(0))
+            .unwrap();
+        ledger.complete(&identity, now).unwrap();
+        drop(ledger);
+
+        let journal = fs::read_to_string(root.path().join(JOURNAL_FILE)).unwrap();
+        assert_eq!(journal.lines().count(), 2);
+        let reopened = InvocationLedger::open(root.path(), now).unwrap();
+        assert!(matches!(
+            reopened.begin(&identity, now).unwrap(),
+            BeginDecision::CompletedWithoutResult
         ));
     }
 

@@ -1512,9 +1512,9 @@ fn copy_release_file(
         return Ok(());
     }
     let source = plugin_dir.join(relative);
-    let length = fs::metadata(&source)
-        .map_err(|error| format!("无法检查发布源组件: {error}"))?
-        .len();
+    let source_metadata =
+        fs::metadata(&source).map_err(|error| format!("无法检查发布源组件: {error}"))?;
+    let length = source_metadata.len();
     *bytes = bytes.saturating_add(length);
     *file_count = file_count.saturating_add(1);
     if *bytes > MAX_BUNDLE_BYTES || *file_count > MAX_BUNDLE_ENTRIES {
@@ -1524,9 +1524,24 @@ fn copy_release_file(
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("无法创建发布源子目录: {error}"))?;
     }
-    fs::copy(&source, &target).map_err(|error| format!("无法复制发布源组件: {error}"))?;
-    File::open(&target)
-        .and_then(|file| file.sync_all())
+    let input = File::open(&source).map_err(|error| format!("无法打开发布源组件: {error}"))?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .map_err(|error| format!("无法创建发布源组件: {error}"))?;
+    let copied_bytes = io::copy(&mut input.take(length.saturating_add(1)), &mut output)
+        .map_err(|error| format!("无法复制发布源组件: {error}"))?;
+    if copied_bytes != length {
+        return Err("复制期间发布源组件大小发生变化".into());
+    }
+    #[cfg(unix)]
+    output
+        .set_permissions(source_metadata.permissions())
+        .map_err(|error| format!("无法复制发布源组件权限: {error}"))?;
+    // Flush the existing writable handle: Windows denies flushing a read-only one.
+    output
+        .sync_all()
         .map_err(|error| format!("无法持久化发布源组件: {error}"))?;
     Ok(())
 }
@@ -1695,9 +1710,12 @@ fn extract_bundle(source: &Path, destination: &Path) -> Result<(), String> {
         if entry.encrypted() {
             return Err("不支持加密映射包".into());
         }
+        let name = entry
+            .name()
+            .map_err(|error| format!("无法读取映射包文件名: {error}"))?;
         let relative = entry
             .enclosed_name()
-            .ok_or_else(|| format!("映射包包含不安全路径 [{}]", entry.name()))?;
+            .ok_or_else(|| format!("映射包包含不安全路径 [{}]", name))?;
         if relative.as_os_str().is_empty()
             || relative
                 .components()

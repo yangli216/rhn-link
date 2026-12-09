@@ -151,6 +151,18 @@ test("Windows upgrade gate permits a verified WebView2 package-profile transitio
   );
 });
 
+test("desktop packaging resolves matching Tauri Rust and JavaScript major/minor versions", async () => {
+  const [cargoLock, npmLock] = await Promise.all([
+    readFile(new URL("../../Cargo.lock", import.meta.url), "utf8"),
+    readFile(new URL("../../apps/desktop/package-lock.json", import.meta.url), "utf8"),
+  ]);
+  const rust = cargoLock.match(/^name = "tauri"\r?\nversion = "([^"]+)"/m)?.[1];
+  const js = JSON.parse(npmLock).packages["node_modules/@tauri-apps/api"]?.version;
+  const majorMinor = (version) => version?.match(/^\d+\.\d+(?=\.)/)?.[0];
+  assert.ok(majorMinor(rust) && majorMinor(js), "both Tauri versions must be locked");
+  assert.equal(majorMinor(rust), majorMinor(js), "Rust Tauri " + rust + " and JS API " + js + " must match");
+});
+
 test("base Tauri configuration bundles only NSIS on Windows", async () => {
   const config = JSON.parse(await readFile(tauriConfigUrl, "utf8"));
 

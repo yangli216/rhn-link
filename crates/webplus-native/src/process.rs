@@ -338,18 +338,49 @@ fn join_output_reader(
 
 #[cfg(windows)]
 fn batch_command(component: &std::path::Path, args: &[String]) -> Result<Command, NativeError> {
-    if contains_cmd_control(&component.to_string_lossy())
-        || args.iter().any(|arg| contains_cmd_control(arg))
-    {
+    use std::path::Prefix;
+
+    let path = component
+        .to_str()
+        .ok_or_else(|| NativeError::Process("batch path is not valid UTF-8".into()))?;
+    if contains_cmd_control(path) || args.iter().any(|arg| contains_cmd_control(arg)) {
         return Err(NativeError::InvalidParameter {
             name: "bat args".into(),
             message: "batch arguments may not contain command control characters".into(),
         });
     }
+
+    // The verified path is canonical, but cmd.exe cannot execute a verbatim
+    // path. Use a drive path only if it still resolves to the same pinned file.
+    let path = match component.components().next() {
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::VerbatimDisk(_)) => {
+            &path[4..]
+        }
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)) => path,
+        _ => {
+            return Err(NativeError::Process(
+                "batch entry requires a local drive path".into(),
+            ))
+        }
+    };
+    if Path::new(path).canonicalize().as_deref().ok() != Some(component) {
+        return Err(NativeError::Process(
+            "batch command path does not resolve to the pinned component".into(),
+        ));
+    }
+
+    // /S removes the outer pair. Quote each validated token for cmd.exe, not
+    // the C runtime's argv rules. Keep AutoRun and delayed expansion disabled.
+    let mut command_line = format!("\"\"{path}\"");
+    for arg in args {
+        command_line.push_str(" \"");
+        command_line.push_str(arg);
+        command_line.push('"');
+    }
+    command_line.push('"');
     let mut command = Command::new("cmd.exe");
-    command.args(["/D", "/S", "/C"]);
-    command.arg(component);
-    command.args(args);
+    command.args(["/D", "/V:OFF", "/S", "/C"]);
+    command.raw_arg(command_line);
     Ok(command)
 }
 
@@ -365,7 +396,7 @@ fn contains_cmd_control(value: &str) -> bool {
     value.chars().any(|character| {
         matches!(
             character,
-            '&' | '|' | '<' | '>' | '^' | '%' | '!' | '"' | '(' | ')' | '\r' | '\n'
+            '&' | '|' | '<' | '>' | '^' | '%' | '!' | '"' | '(' | ')' | '\0' | '\r' | '\n'
         )
     })
 }
@@ -465,10 +496,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn guarded_batch_entry_can_still_execute() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(directory.path().join("probe.bat"), b"@exit /b 0\r\n").unwrap();
+        let directory = tempfile::Builder::new()
+            .prefix("guarded batch ")
+            .tempdir()
+            .unwrap();
+        let script = b"@exit /b 0\r\n";
+        fs::write(directory.path().join("probe.bat"), script).unwrap();
         let service = batch_service();
-        let mut adapter = ProcessAdapter::new(None).unwrap();
+        let mut adapter =
+            ProcessAdapter::new(Some(BTreeMap::from([("probe.bat".into(), digest(script))])))
+                .unwrap();
         adapter.preflight(directory.path(), &service).unwrap();
 
         let response = adapter
@@ -476,7 +513,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.res_code, 0);
-        assert_eq!(response.res_data[NATIVE_RETURN_VALUE_FIELD], 0);
+        assert_eq!(
+            response.res_data[NATIVE_RETURN_VALUE_FIELD], 0,
+            "batch stderr: {}",
+            response.res_data["stderr"]
+        );
     }
 
     #[cfg(windows)]

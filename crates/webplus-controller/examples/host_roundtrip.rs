@@ -1,11 +1,32 @@
 use std::fs;
+use std::path::Path;
+
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use ed25519_dalek::{Signer, SigningKey};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
+use webplus_plugin_trust::{
+    encode_signature_document, prepare_signing_material, SIGNATURE_FILENAME,
+};
 
 use serde_json::{json, Map};
 use webplus_controller::{PluginController, PluginTrust, SupervisorConfig};
 use webplus_plugin_config::PluginManifest;
 use webplus_protocol::{InvokeRequest, PluginArchitecture};
+
+const SMOKE_KEY_ID: &str = "host-roundtrip-test-only";
+
+fn sign_fixture(path: &Path, plugin_id: &str, key: &SigningKey) {
+    let material = prepare_signing_material(path, plugin_id, SMOKE_KEY_ID)
+        .expect("failed to prepare smoke fixture signature");
+    let signature = BASE64.encode(key.sign(&material.payload).to_bytes());
+    fs::write(
+        path.join(SIGNATURE_FILENAME),
+        encode_signature_document(&material, &signature).expect("invalid fixture signature"),
+    )
+    .expect("failed to write smoke fixture signature");
+}
 
 #[tokio::main]
 async fn main() {
@@ -16,13 +37,32 @@ async fn main() {
     let fixture = arguments
         .next()
         .expect("usage: host_roundtrip <plugin-host-executable> <fixture-dll>");
+    // This deterministic test-only key is never added to production trust.
+    let signing_key = SigningKey::from_bytes(&[7; 32]);
+    let trust_dir = tempfile::tempdir().expect("failed to create smoke trust directory");
+    let trust_path = trust_dir.path().join("trust.json");
+    let trust_bytes = serde_json::to_vec(&json!({
+        "schemaVersion": 2,
+        "keys": [{
+            "keyId": SMOKE_KEY_ID,
+            "algorithm": "ed25519",
+            "publicKey": BASE64.encode(signing_key.verifying_key().to_bytes()),
+            "purposes": ["plugin"],
+            "status": "active"
+        }]
+    }))
+    .expect("failed to serialize smoke trust store");
+    fs::write(&trust_path, &trust_bytes).expect("failed to write smoke trust store");
     let controller = Arc::new(
         PluginController::new(SupervisorConfig {
             x86_host: host.clone().into(),
             x64_host: host.into(),
             request_timeout: Duration::from_secs(5),
             max_in_flight_invocations: webplus_controller::DEFAULT_MAX_IN_FLIGHT_INVOCATIONS,
-            plugin_trust: PluginTrust::AllowUnsigned,
+            plugin_trust: PluginTrust::Strict {
+                trust_store: trust_path,
+                trust_store_sha256: format!("{:x}", Sha256::digest(&trust_bytes)),
+            },
         })
         .expect("invalid invocation admission configuration"),
     );
@@ -45,6 +85,11 @@ async fn main() {
         ),
     )
     .expect("failed to write broken smoke manifest");
+    sign_fixture(
+        broken_plugin_dir.path(),
+        "broken-smoke-plugin",
+        &signing_key,
+    );
     let broken_manifest = PluginManifest::load("broken-smoke-plugin", broken_plugin_dir.path())
         .expect("failed to load broken smoke manifest");
     let broken = controller
@@ -82,6 +127,7 @@ async fn main() {
         .unwrap()
         .replace("ARCHITECTURE", architecture_name);
     fs::write(&api_path, api).unwrap();
+    sign_fixture(plugin_dir.path(), "smoke-plugin", &signing_key);
     let manifest = PluginManifest::load("smoke-plugin", plugin_dir.path())
         .expect("failed to load smoke manifest");
     let maintenance = controller.begin_maintenance().await;

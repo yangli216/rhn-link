@@ -108,7 +108,7 @@ try {
     throw "Delivery tool SBOM source outputs must not exist before the build."
   }
 
-  $cargoMetadataText = (& cargo metadata --locked --format-version 1 | Out-String)
+  $cargoMetadataText = (& cargo metadata --locked --format-version 1 --filter-platform $Target | Out-String)
   if ($LASTEXITCODE -ne 0) {
     throw "Unable to read locked Cargo workspace metadata."
   }
@@ -118,7 +118,30 @@ try {
     throw "Unable to resolve the delivery toolkit semantic version."
   }
   $toolkitVersion = [string]$versionEntry[0].version
-  $webView2LoaderPackage = @($cargoMetadata.packages | Where-Object { $_.name -eq "webview2-com-sys" })
+  # Select the Loader actually used by the desktop doctor, not Tauri's separate version.
+  $doctorPackage = @($cargoMetadata.packages | Where-Object { $_.name -eq "ssdev-desktop-doctor" })
+  if ($doctorPackage.Count -ne 1) {
+    throw "Unable to resolve the locked desktop doctor package."
+  }
+  $doctorNode = @($cargoMetadata.resolve.nodes | Where-Object { $_.id -eq $doctorPackage[0].id })
+  if ($doctorNode.Count -ne 1) {
+    throw "Unable to resolve the desktop doctor dependency graph."
+  }
+  $diagnosticsEdge = @($doctorNode[0].deps | Where-Object { $_.name -eq "ssdev_diagnostics" })
+  if ($diagnosticsEdge.Count -ne 1) {
+    throw "Unable to resolve the desktop doctor diagnostics dependency."
+  }
+  $diagnosticsNode = @($cargoMetadata.resolve.nodes | Where-Object { $_.id -eq $diagnosticsEdge[0].pkg })
+  if ($diagnosticsNode.Count -ne 1) {
+    throw "Unable to resolve the diagnostics dependency graph."
+  }
+  $loaderEdge = @($diagnosticsNode[0].deps | Where-Object { $_.name -eq "webview2_com_sys" })
+  if ($loaderEdge.Count -ne 1) {
+    throw "Unable to resolve the diagnostics WebView2 Loader dependency."
+  }
+  $webView2LoaderPackage = @($cargoMetadata.packages | Where-Object {
+    $_.id -eq $loaderEdge[0].pkg -and $_.name -eq "webview2-com-sys"
+  })
   if ($webView2LoaderPackage.Count -ne 1 -or -not ([string]$webView2LoaderPackage[0].source)) {
     throw "Unable to resolve the locked WebView2 Loader package."
   }
