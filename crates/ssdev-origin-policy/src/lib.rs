@@ -817,7 +817,11 @@ mod tests {
                 .authorize_plugin_invocation(rhn, "rhn.printing", "printRaw")
                 .is_err());
             assert!(policy
-                .authorize_plugin_invocation("https://his.example.internal", "rhn.printing", "printPdf")
+                .authorize_plugin_invocation(
+                    "https://his.example.internal",
+                    "rhn.printing",
+                    "printPdf"
+                )
                 .is_err());
         }
     }
