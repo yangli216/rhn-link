@@ -105,8 +105,14 @@ jobs:
       - name: Install pinned CycloneDX generator for delivery tools
         run: cargo install cargo-cyclonedx --version 0.5.9 --locked
       - name: Run Windows native gate
+        id: native-gate
         shell: powershell
         run: ./scripts/test-windows.ps1
+      - name: Diagnose Windows desktop test loader failure
+        if: failure() && steps.native-gate.outcome == 'failure'
+        timeout-minutes: 5
+        shell: powershell
+        run: ./scripts/diagnose-windows-test-loader.ps1
       - name: Build unsigned Windows x64 delivery toolkit
         shell: powershell
         run: >-
