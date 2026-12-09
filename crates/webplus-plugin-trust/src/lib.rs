@@ -893,6 +893,31 @@ mod tests {
     }
 
     #[test]
+    fn verifies_existing_rfc8032_signature_without_resigning() {
+        let root = tempdir().unwrap();
+        let path = root.path().join("trust.json");
+        fs::write(
+            &path,
+            include_bytes!("../../../fixtures/ci/plugin-trust.json"),
+        )
+        .unwrap();
+        let trust = TrustStore::load(&path).unwrap();
+        // RFC 8032 test vector 1, known signature from before the library upgrade.
+        let signature = "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc+bRr0lv18FlbviRlUUFDjnoQCw==";
+        trust
+            .verify_detached(TrustPurpose::Plugin, "ci-rfc8032-test-only", b"", signature)
+            .unwrap();
+        assert!(trust
+            .verify_detached(
+                TrustPurpose::Plugin,
+                "ci-rfc8032-test-only",
+                b"changed",
+                signature
+            )
+            .is_err());
+    }
+
+    #[test]
     fn verifies_a_complete_signed_inventory() {
         let (_root, trust, manifest) = signed_plugin();
         trust.verify(&manifest).unwrap();
