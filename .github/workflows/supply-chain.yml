@@ -44,8 +44,10 @@ jobs:
         with:
           workspaces: .
       - name: Install pinned cargo-audit
-        run: cargo install cargo-audit --version 0.22.2 --locked
+        run: cargo install cargo-audit --version '=0.22.2' --locked --root "$RUNNER_TEMP/pinned-cargo-audit"
       - name: Audit Cargo.lock and production Windows dependency graphs
+        env:
+          CARGO_AUDIT_BIN: ${{ runner.temp }}/pinned-cargo-audit/bin/cargo-audit
         run: bash ./scripts/audit-rust-windows.sh
   npm-audit:
     name: Audit npm dependencies (${{ matrix.component }})

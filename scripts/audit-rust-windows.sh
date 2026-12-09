@@ -2,7 +2,11 @@
 set -euo pipefail
 
 required_version="0.22.2"
-actual_version="$(cargo audit --version)"
+audit=(cargo audit)
+if [[ -n "${CARGO_AUDIT_BIN:-}" ]]; then
+  audit=("$CARGO_AUDIT_BIN" audit)
+fi
+actual_version="$("${audit[@]}" --version)"
 if [[ "$actual_version" != *" $required_version" ]]; then
   echo "Expected cargo-audit version [$required_version], found [$actual_version]." >&2
   exit 1
@@ -15,11 +19,11 @@ fi
 # cargo-audit fails here for vulnerabilities. Its warning classes are evaluated
 # separately because Cargo.lock contains Linux-only Tauri dependencies even for
 # a Windows release.
-cargo audit
+"${audit[@]}"
 
 report="$(mktemp)"
 trap 'rm -f "$report"' EXIT
-cargo audit --json --no-fetch >"$report"
+"${audit[@]}" --json --no-fetch >"$report"
 
 failure=0
 while IFS=$'\t' read -r kind crate version advisory; do
