@@ -119,3 +119,13 @@ test('Windows loader diagnostics do not bypass the native gate', async () => {
   assert.match(diagnostic, /LoadLibraryExW\(\$dll, \[IntPtr\]::Zero, 0x800\)/)
   assert.match(diagnostic, /Named import not found in system DLL/)
 })
+
+test('Windows MSVC library tests get the Common Controls v6 manifest', async () => {
+  const build = await readFile(new URL('../../apps/desktop/src-tauri/build.rs', import.meta.url), 'utf8')
+  assert.match(build, /CARGO_CFG_TARGET_OS.*windows/)
+  assert.match(build, /CARGO_CFG_TARGET_ENV.*msvc/)
+  assert.match(build, /WindowsAttributes::new_without_app_manifest/)
+  assert.match(build, /cargo:rustc-link-arg=\/MANIFEST:EMBED/)
+  assert.match(build, /cargo:rustc-link-arg=\/MANIFESTDEPENDENCY:.*Microsoft\.Windows\.Common-Controls.*6\.0\.0\.0/)
+  assert.doesNotMatch(build, /cargo:rustc-link-arg-bins=/)
+})

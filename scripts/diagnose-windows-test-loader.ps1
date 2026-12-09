@@ -51,7 +51,7 @@ public static class SystemImportProbe {
         # LOAD_LIBRARY_SEARCH_SYSTEM32 (including system API-set mappings).
         $module = [SystemImportProbe]::LoadLibraryExW($dll, [IntPtr]::Zero, 0x800)
         if ($module -eq [IntPtr]::Zero) { Write-Host "Not resolved in System32: $dll" }
-      } elseif ($module -ne [IntPtr]::Zero -and $line -match '^\s+[0-9A-F]+\s+(\S+)\s*$') {
+      } elseif ($module -ne [IntPtr]::Zero -and $line -match '^\s+[0-9A-F]+\s+([A-Za-z_?@]\S*)\s*$') {
         $symbol = $Matches[1]
         $checked++
         if ([SystemImportProbe]::GetProcAddress($module, $symbol) -eq [IntPtr]::Zero) {
