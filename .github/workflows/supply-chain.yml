@@ -31,8 +31,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  audit:
-    name: Audit locked Rust and npm dependencies
+  rust-audit:
+    name: Audit locked Rust dependencies
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -47,16 +47,38 @@ jobs:
         run: cargo install cargo-audit --version 0.22.2 --locked
       - name: Audit Cargo.lock and production Windows dependency graphs
         run: bash ./scripts/audit-rust-windows.sh
+  npm-audit:
+    name: Audit npm dependencies (${{ matrix.component }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: desktop
+            directory: apps/desktop
+          - component: Web Bridge
+            directory: packages/web-bridge
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            apps/desktop/package-lock.json
-            packages/web-bridge/package-lock.json
-      - name: Audit desktop npm lockfile
-        working-directory: apps/desktop
+          cache-dependency-path: ${{ matrix.directory }}/package-lock.json
+      - name: Audit npm lockfile
+        working-directory: ${{ matrix.directory }}
         run: npm audit --audit-level=high
-      - name: Audit Web Bridge npm lockfile
-        working-directory: packages/web-bridge
-        run: npm audit --audit-level=high
+
+  audit:
+    name: Audit locked Rust and npm dependencies
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    needs: [rust-audit, npm-audit]
+    if: ${{ always() }}
+    steps:
+      - name: Require every audit to pass
+        env:
+          RUST_RESULT: ${{ needs.rust-audit.result }}
+          NPM_RESULT: ${{ needs.npm-audit.result }}
+        run: test "$RUST_RESULT" = success && test "$NPM_RESULT" = success

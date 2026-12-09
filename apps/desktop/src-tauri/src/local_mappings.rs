@@ -1695,9 +1695,12 @@ fn extract_bundle(source: &Path, destination: &Path) -> Result<(), String> {
         if entry.encrypted() {
             return Err("不支持加密映射包".into());
         }
+        let name = entry
+            .name()
+            .map_err(|error| format!("无法读取映射包文件名: {error}"))?;
         let relative = entry
             .enclosed_name()
-            .ok_or_else(|| format!("映射包包含不安全路径 [{}]", entry.name()))?;
+            .ok_or_else(|| format!("映射包包含不安全路径 [{}]", name))?;
         if relative.as_os_str().is_empty()
             || relative
                 .components()

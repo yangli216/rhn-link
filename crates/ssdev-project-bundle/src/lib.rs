@@ -416,7 +416,10 @@ pub fn open(source: &Path) -> Result<OpenedProjectBundle, String> {
         let entry = archive
             .by_index(index)
             .map_err(|error| format!("无法读取项目包文件: {error}"))?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|error| format!("无法读取项目包文件名: {error}"))?
+            .into_owned();
         validate_archive_path(&name)?;
         if !actual.insert(name.clone()) || !expected.contains(&name) {
             return Err("项目包包含重复或未声明文件".into());
@@ -1088,7 +1091,7 @@ mod tests {
             .unix_permissions(0o644);
         for index in 0..source.len() {
             let mut entry = source.by_index(index).unwrap();
-            let name = entry.name().to_owned();
+            let name = entry.name().unwrap().into_owned();
             destination.start_file(&name, options).unwrap();
             if name == "components/reader.ssdev-plugin" {
                 destination.write_all(b"tampered plugin fixture").unwrap();

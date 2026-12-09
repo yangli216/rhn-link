@@ -710,11 +710,9 @@ fn extract_package(package_path: &Path, destination: &Path) -> Result<(), Packag
                 "encrypted plugin packages are not supported".into(),
             ));
         }
+        let name = entry.name().map_err(PackageError::from)?;
         let relative = entry.enclosed_name().ok_or_else(|| {
-            PackageError::Invalid(format!(
-                "archive entry [{}] has an unsafe path",
-                entry.name()
-            ))
+            PackageError::Invalid(format!("archive entry [{}] has an unsafe path", name))
         })?;
         if relative.as_os_str().is_empty() {
             return Err(PackageError::Invalid(
