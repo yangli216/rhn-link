@@ -507,6 +507,7 @@ fn open_empty_journal(path: &Path) -> Result<File, LedgerError> {
     }
     let file = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(cfg!(windows))
         .append(cfg!(not(windows)))
