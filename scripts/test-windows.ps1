@@ -13,6 +13,8 @@ function Invoke-CheckedNative {
 
 $workspace = Split-Path -Parent $PSScriptRoot
 $targets = @("i686-pc-windows-msvc", "x86_64-pc-windows-msvc")
+# PowerShell consumes a bare -- before forwarding args to a script function.
+$cargoSeparator = "--"
 
 Push-Location $workspace
 try {
@@ -22,7 +24,7 @@ try {
 
   Invoke-CheckedNative cargo fmt --all --check
   Invoke-CheckedNative cargo test --workspace --all-targets --locked
-  Invoke-CheckedNative cargo clippy --workspace --all-targets --locked -- -D warnings
+  Invoke-CheckedNative cargo clippy --workspace --all-targets --locked $cargoSeparator -D warnings
 
   foreach ($target in $targets) {
     Invoke-CheckedNative cargo clippy --locked `
@@ -44,7 +46,7 @@ try {
       -p webplus-protocol `
       --all-targets `
       --target $target `
-      -- -D warnings
+      $cargoSeparator -D warnings
     Invoke-CheckedNative cargo check --locked -p ssdev-process-policy --target $target
     Invoke-CheckedNative cargo build --locked --release -p webplus-plugin-host --target $target
     Invoke-CheckedNative cargo build --locked -p webplus-native-fixture --target $target
@@ -52,7 +54,7 @@ try {
     Invoke-CheckedNative cargo build --locked -p rhn-printing-plugin --target $target
 
     $fixture = Join-Path $workspace "target/$target/debug/webplus_native_fixture.dll"
-    Invoke-CheckedNative cargo run --locked -p webplus-native --example dll_roundtrip --target $target -- $fixture
+    Invoke-CheckedNative cargo run --locked -p webplus-native --example dll_roundtrip --target $target $cargoSeparator $fixture
     Invoke-CheckedNative cargo run --locked -p webplus-native --example com_roundtrip --target $target
     $systemExample = Join-Path $workspace "target/$target/debug/ssdev_windows_system_example.dll"
     $systemApi = if ($target -eq "i686-pc-windows-msvc") {
@@ -60,17 +62,17 @@ try {
     } else {
       Join-Path $workspace "examples/windows-system-plugin/api.x64.json"
     }
-    Invoke-CheckedNative cargo run --locked -p webplus-native --example windows_system_roundtrip --target $target -- $systemExample $systemApi
+    Invoke-CheckedNative cargo run --locked -p webplus-native --example windows_system_roundtrip --target $target $cargoSeparator $systemExample $systemApi
     $printingPlugin = Join-Path $workspace "target/$target/debug/rhn_printing_plugin.dll"
     $printingApi = if ($target -eq "i686-pc-windows-msvc") {
       Join-Path $workspace "plugins/rhn-printing/api.x86.json"
     } else {
       Join-Path $workspace "plugins/rhn-printing/api.x64.json"
     }
-    Invoke-CheckedNative cargo run --locked -p webplus-native --example rhn_printing_roundtrip --target $target -- $printingPlugin $printingApi
+    Invoke-CheckedNative cargo run --locked -p webplus-native --example rhn_printing_roundtrip --target $target $cargoSeparator $printingPlugin $printingApi
 
     $pluginHostPath = Join-Path $workspace "target/$target/release/webplus-plugin-host.exe"
-    Invoke-CheckedNative cargo run --locked -p webplus-controller --example host_roundtrip --target $target -- $pluginHostPath $fixture
+    Invoke-CheckedNative cargo run --locked -p webplus-controller --example host_roundtrip --target $target $cargoSeparator $pluginHostPath $fixture
   }
 
   ./scripts/test-plugin-matrix-ci.ps1 `
